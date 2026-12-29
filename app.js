@@ -9,6 +9,8 @@ const { Storage } = require('./lib/storage');
 const { Integration } = require('./lib/integration');
 const { CLOCK_GRACE_MS, matchPayment } = require('./lib/payments');
 const { createSupabaseFromEnv } = require('./lib/supabase');
+const { UserStore } = require('./lib/users');
+const mountAccountRoutes = require('./routes/account');
 const mountIntegrationRoutes = require('./routes/integration');
 const MAX_TOKEN_LEN = 8192;
 
@@ -117,12 +119,14 @@ function createApp({
     storage = new Storage(),
     supabase = createSupabaseFromEnv(),
     store = new QrisStore(storage, supabase),
+    users = new UserStore({ storage, supabase }),
     accessKey = process.env.ACCESS_KEY,
     trustProxy = process.env.TRUST_PROXY
 } = {}) {
     const app = express();
     const integration = storage ? new Integration({ storage, sdk, store, supabase }) : null;
     app.locals.integration = integration;
+    app.locals.users = users;
 
     app.disable('x-powered-by');
     if (trustProxy) app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
@@ -137,6 +141,9 @@ function createApp({
 
     app.get('/', (req, res) => res.render('index', { accessKeyEnabled: Boolean(accessKey) }));
     app.get('/docs', (req, res) => res.render('docs'));
+
+    // GoMercha user account routes (register / login / session)
+    if (users) mountAccountRoutes(app, { users, integration, sdk, sendError, requireString });
 
     // ----- protected API surface -----
     const guard = accessKeyGuard(accessKey);
@@ -318,7 +325,7 @@ function createApp({
 
     if (integration) mountIntegrationRoutes(app, { integration, sdk, store, sendError, requireString, parseAmount, qrisKey, ValidationError });
 
-    app.use(['/auth', '/api', '/v1'], (req, res) => res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Endpoint tidak ditemukan' }));
+    app.use(['/account', '/auth', '/api', '/v1'], (req, res) => res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Endpoint tidak ditemukan' }));
 
     // Malformed JSON and other errors: never leak stack traces.
     // eslint-disable-next-line no-unused-vars

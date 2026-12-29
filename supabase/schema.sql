@@ -1,8 +1,32 @@
--- GoMerch Multi-Merchant Schema for Supabase (PostgreSQL)
+-- GoMerch Multi-Merchant & User Account Schema for Supabase (PostgreSQL)
 -- Paste this into Supabase Dashboard -> SQL Editor -> Run
+-- Safe to re-run even if earlier tables already exist.
+
+create table if not exists public.app_users (
+  id text primary key,
+  email text not null unique,
+  name text not null,
+  password_hash text not null,
+  merchant_id text,
+  merchant_name text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists app_users_email_idx on public.app_users(email);
+
+create table if not exists public.app_sessions (
+  token_hash text primary key,
+  user_id text not null references public.app_users(id) on delete cascade,
+  expires_at bigint not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists app_sessions_user_idx on public.app_sessions(user_id);
 
 create table if not exists public.merchants (
   merchant_id text primary key,
+  owner_user_id text references public.app_users(id) on delete set null,
   merchant_name text,
   master_qris text,
   master_info jsonb,
@@ -11,6 +35,8 @@ create table if not exists public.merchants (
   webhook jsonb,
   updated_at timestamptz not null default now()
 );
+
+alter table public.merchants add column if not exists owner_user_id text;
 
 create table if not exists public.api_keys (
   id text primary key,
@@ -52,7 +78,9 @@ create table if not exists public.payment_claims (
   claimed_at bigint not null
 );
 
--- Lock down all tables: only the server-side SUPABASE_SERVICE_ROLE_KEY can read/write.
+-- Lock down all tables: only the server-side Supabase secret / service_role key can read/write.
+alter table public.app_users enable row level security;
+alter table public.app_sessions enable row level security;
 alter table public.merchants enable row level security;
 alter table public.api_keys enable row level security;
 alter table public.qris_sessions enable row level security;

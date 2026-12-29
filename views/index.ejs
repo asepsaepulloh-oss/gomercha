@@ -31,20 +31,58 @@
                 </div>
                 <span class="font-extrabold text-base tracking-tight">GoMerch <span class="text-emerald-600">Pro</span></span>
             </div>
-            <div id="auth-indicator" class="hidden flex items-center gap-2 px-2.5 py-1 bg-emerald-50 rounded-full border border-emerald-100">
-                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                <span class="text-[9px] font-black text-emerald-700 uppercase tracking-widest">Connected</span>
+            <div class="flex items-center gap-2">
+                <div id="account-bar" class="hidden flex items-center gap-2">
+                    <span id="account-email-badge" class="hidden sm:inline-block text-[11px] font-bold text-slate-500 bg-slate-100 px-3 py-1 rounded-full"></span>
+                    <button type="button" onclick="handleAccountLogout()" class="text-[10px] font-black text-rose-500 hover:text-rose-700 uppercase tracking-widest px-2.5 py-1 rounded-lg hover:bg-rose-50 transition-colors">Keluar Akun</button>
+                </div>
+                <div id="auth-indicator" class="hidden flex items-center gap-2 px-2.5 py-1 bg-emerald-50 rounded-full border border-emerald-100">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                    <span class="text-[9px] font-black text-emerald-700 uppercase tracking-widest">Connected</span>
+                </div>
             </div>
         </div>
     </nav>
 
     <main class="max-w-4xl mx-auto p-5 md:py-10">
+
+        <div id="step-account" class="step-content active w-full max-w-md mx-auto pt-6">
+            <div class="premium-card rounded-[2rem] p-8">
+                <div class="mb-6 text-center">
+                    <h2 id="account-title" class="text-2xl font-extrabold text-slate-900">Masuk GoMercha</h2>
+                    <p id="account-subtitle" class="text-slate-400 mt-1 text-sm">Masuk ke akun GoMercha untuk mengelola QRIS & pengaturan merchant</p>
+                </div>
+                <div class="grid grid-cols-2 gap-2 mb-5 bg-slate-100 p-1 rounded-xl text-[10px] font-black uppercase tracking-widest">
+                    <button type="button" id="acct-tab-login" onclick="setAccountMode('login')" class="py-2 rounded-lg bg-white text-slate-900 shadow-sm">Masuk</button>
+                    <button type="button" id="acct-tab-register" onclick="setAccountMode('register')" class="py-2 rounded-lg text-slate-400">Daftar Akun</button>
+                </div>
+                <div id="account-error" class="hidden mb-4 bg-rose-50 border border-rose-100 text-rose-600 text-xs font-bold rounded-xl p-3"></div>
+                <form id="account-form" class="space-y-4">
+                    <div id="acct-name-wrap" class="hidden space-y-1.5">
+                        <label class="block text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Nama / Nama Toko</label>
+                        <input type="text" id="acct-name" maxlength="80" autocomplete="name" placeholder="Toko Maju Jaya" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3.5 outline-none font-bold text-slate-700 text-sm focus:border-emerald-500">
+                    </div>
+                    <div class="space-y-1.5">
+                        <label class="block text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Email Akun GoMercha</label>
+                        <input type="email" id="acct-email" maxlength="254" autocomplete="email" required placeholder="nama@email.com" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3.5 outline-none font-bold text-slate-700 text-sm focus:border-emerald-500">
+                    </div>
+                    <div class="space-y-1.5">
+                        <label class="block text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Password</label>
+                        <input type="password" id="acct-password" minlength="8" maxlength="128" autocomplete="current-password" required placeholder="Minimal 8 karakter" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3.5 outline-none font-bold text-slate-700 text-sm focus:border-emerald-500">
+                    </div>
+                    <button type="submit" id="acct-submit-btn" class="w-full bg-slate-900 text-white py-4 rounded-xl font-bold hover:bg-emerald-600 transition-all flex items-center justify-center gap-2 group shadow-lg shadow-slate-100">
+                        <span id="acct-submit-label">Masuk</span>
+                        <i data-lucide="arrow-right" class="w-4 h-4 group-hover:translate-x-1 transition-transform"></i>
+                    </button>
+                </form>
+            </div>
+        </div>
         
-        <div id="step-login" class="step-content active w-full max-w-md mx-auto pt-6">
+        <div id="step-login" class="step-content w-full max-w-md mx-auto pt-6">
             <div class="premium-card rounded-[2rem] p-8">
                 <div class="mb-8 text-center">
-                    <h2 class="text-2xl font-extrabold text-slate-900">Merchant Access</h2>
-                    <p class="text-slate-400 mt-1 text-sm">Masuk ke dashboard GoBiz Merchant</p>
+                    <h2 class="text-2xl font-extrabold text-slate-900">Hubungkan GoBiz</h2>
+                    <p class="text-slate-400 mt-1 text-sm">Langkah 2: Login akun GoBiz Merchant milik <span id="gobiz-owner-email" class="font-bold text-slate-700"></span></p>
                 </div>
                 <form id="login-form" class="space-y-5">
                     <div class="space-y-2">
@@ -232,6 +270,8 @@
         let pollingStartedAt = 0;
         let qData = null;
         let isRefreshingToken = false;
+        let currentAccount = null;
+        let accountMode = 'login';
         const POLL_MAX_MS = 30 * 60 * 1000;
 
         // Escape any value before it goes into innerHTML / template strings.
@@ -516,6 +556,15 @@
                 if(res.success && pair.accessToken) {
                     saveTokens(pair.accessToken, pair.refreshToken);
                     setTokenStatus('Token aktif dan valid', 'valid');
+                    if (currentAccount) {
+                        const linked = await fetch('/account/link-gobiz', {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ token: pair.accessToken })
+                        }).then(r => r.json()).catch(() => null);
+                        if (linked?.success && linked.user) updateAccountUI(linked.user);
+                    }
                     goToStep('dashboard');
                 } else alert(errorText(res, "OTP Salah"));
             } catch(e) { alert("Verifikasi Gagal"); }
@@ -917,7 +966,7 @@ curl "${origin}/v1/qris?reference_id=INV-001" \\
         function forceLogout(message = null) {
             stopPolling();
             clearStoredTokens();
-            goToStep('login');
+            goToStep(currentAccount ? 'login' : 'account');
             if (message) alert(message);
         }
 
@@ -925,14 +974,119 @@ curl "${origin}/v1/qris?reference_id=INV-001" \\
             forceLogout();
         }
 
-        window.onload = async () => {
+        function setAccountMode(mode) {
+            accountMode = mode === 'register' ? 'register' : 'login';
+            const isReg = accountMode === 'register';
+            document.getElementById('acct-tab-login').className = isReg ? 'py-2 rounded-lg text-slate-400' : 'py-2 rounded-lg bg-white text-slate-900 shadow-sm';
+            document.getElementById('acct-tab-register').className = isReg ? 'py-2 rounded-lg bg-white text-slate-900 shadow-sm' : 'py-2 rounded-lg text-slate-400';
+            document.getElementById('acct-name-wrap').classList.toggle('hidden', !isReg);
+            document.getElementById('acct-name').required = isReg;
+            document.getElementById('account-title').innerText = isReg ? 'Daftar Akun GoMercha' : 'Masuk GoMercha';
+            document.getElementById('account-subtitle').innerText = isReg ? 'Buat akun agar QRIS & pengaturan tersimpan permanen' : 'Masuk ke akun GoMercha untuk mengelola QRIS & pengaturan merchant';
+            document.getElementById('acct-submit-label').innerText = isReg ? 'Daftar & Masuk' : 'Masuk';
+            document.getElementById('acct-password').autocomplete = isReg ? 'new-password' : 'current-password';
+            showAccountError('');
+        }
+
+        function showAccountError(msg) {
+            const el = document.getElementById('account-error');
+            el.innerText = msg || '';
+            el.classList.toggle('hidden', !msg);
+        }
+
+        function updateAccountUI(user) {
+            currentAccount = user || null;
+            const bar = document.getElementById('account-bar');
+            const badge = document.getElementById('account-email-badge');
+            const owner = document.getElementById('gobiz-owner-email');
+            if (user) {
+                bar.classList.remove('hidden');
+                badge.innerText = user.email;
+                owner.innerText = user.email;
+            } else {
+                bar.classList.add('hidden');
+                badge.innerText = '';
+                owner.innerText = '';
+            }
+        }
+
+        async function enterAfterAccountLogin(user) {
+            updateAccountUI(user);
             const t = localStorage.getItem('access_token');
             const r = localStorage.getItem('refresh_token');
-            if(t) {
+            if (t) {
                 saveTokens(t, r);
                 goToStep('dashboard');
-                await validateCurrentSession();
+                const ok = await validateCurrentSession();
+                if (ok) {
+                    const linked = await fetch('/account/link-gobiz', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ token: localStorage.getItem('access_token') })
+                    }).then(res => res.json()).catch(() => null);
+                    if (linked?.success && linked.user) updateAccountUI(linked.user);
+                }
+                return;
             }
+            goToStep('login');
+        }
+
+        document.getElementById('account-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            showAccountError('');
+            const isReg = accountMode === 'register';
+            const btn = document.getElementById('acct-submit-btn');
+            btn.disabled = true;
+            try {
+                const payload = {
+                    email: document.getElementById('acct-email').value.trim(),
+                    password: document.getElementById('acct-password').value
+                };
+                if (isReg) payload.name = document.getElementById('acct-name').value.trim();
+                const res = await fetch(isReg ? '/account/register' : '/account/login', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    showAccountError(errorText(data, isReg ? 'Gagal mendaftar' : 'Email atau password salah'));
+                    return;
+                }
+                document.getElementById('acct-password').value = '';
+                await enterAfterAccountLogin(data.user);
+            } catch (err) {
+                showAccountError('Tidak dapat menghubungi server');
+            } finally {
+                btn.disabled = false;
+            }
+        });
+
+        async function handleAccountLogout() {
+            stopPolling();
+            clearStoredTokens();
+            try {
+                await fetch('/account/logout', { method: 'POST', credentials: 'same-origin' });
+            } catch {}
+            updateAccountUI(null);
+            goToStep('account');
+        }
+
+        window.onload = async () => {
+            try {
+                const res = await fetch('/account/me', { credentials: 'same-origin' });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.success && data.user) {
+                        await enterAfterAccountLogin(data.user);
+                        return;
+                    }
+                }
+            } catch {}
+            updateAccountUI(null);
+            goToStep('account');
         }
     </script>
 </body>

@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "node app.js",
     "start": "node app.js",
-    "build": "node --check app.js && node --check GoMerchant.js && node --check lib/storage.js && node --check lib/supabase.js && node --check lib/qrisStore.js && node --check lib/integration.js && node --check routes/integration.js",
-    "lint": "node --check app.js && node --check GoMerchant.js && node --check lib/storage.js && node --check lib/supabase.js && node --check lib/qrisStore.js && node --check lib/integration.js && node --check routes/integration.js",
+    "build": "node --check app.js && node --check GoMerchant.js && node --check lib/storage.js && node --check lib/supabase.js && node --check lib/users.js && node --check lib/qrisStore.js && node --check lib/integration.js && node --check routes/account.js && node --check routes/integration.js",
+    "lint": "node --check app.js && node --check GoMerchant.js && node --check lib/storage.js && node --check lib/supabase.js && node --check lib/users.js && node --check lib/qrisStore.js && node --check lib/integration.js && node --check routes/account.js && node --check routes/integration.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
