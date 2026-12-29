@@ -8,6 +8,7 @@ const { createLimiter, byIp } = require('./lib/rateLimit');
 const { Storage } = require('./lib/storage');
 const { Integration } = require('./lib/integration');
 const { CLOCK_GRACE_MS, matchPayment } = require('./lib/payments');
+const { createSupabaseFromEnv } = require('./lib/supabase');
 const mountIntegrationRoutes = require('./routes/integration');
 const MAX_TOKEN_LEN = 8192;
 
@@ -114,12 +115,13 @@ function accessKeyGuard(accessKey) {
 function createApp({
     sdk = new GoMerchant(),
     storage = new Storage(),
-    store = new QrisStore(storage),
+    supabase = createSupabaseFromEnv(),
+    store = new QrisStore(storage, supabase),
     accessKey = process.env.ACCESS_KEY,
     trustProxy = process.env.TRUST_PROXY
 } = {}) {
     const app = express();
-    const integration = storage ? new Integration({ storage, sdk, store }) : null;
+    const integration = storage ? new Integration({ storage, sdk, store, supabase }) : null;
     app.locals.integration = integration;
 
     app.disable('x-powered-by');
@@ -185,7 +187,7 @@ function createApp({
         try {
             const refreshToken = requireString(req.body?.refresh_token, 'refresh_token');
             const data = await sdk.refreshToken(refreshToken);
-            integration?.syncAfterRefresh(refreshToken, data);
+            if (integration) await integration.syncAfterRefresh(refreshToken, data);
             res.json({ success: true, data });
         } catch (e) { sendError(res, e, 'auth/refresh'); }
     });

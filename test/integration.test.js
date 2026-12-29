@@ -78,12 +78,47 @@ test('master QRIS upload extracts merchant info and rejects dynamic QRIS', async
     });
 });
 
-test('another merchant cannot take over the integration', async () => {
+test('multiple merchants can use the app independently with full isolation', async () => {
     const { app } = setup();
+    const MASTER2 = (() => {
+        const s = tlv([
+            ['00', '01'], ['01', '11'],
+            ['26', tlv([['00', 'COM.GO-JEK.WWW'], ['01', '936009143111111111'], ['02', 'G111111111'], ['03', 'UMI']])],
+            ['51', tlv([['00', 'ID.CO.QRIS.WWW'], ['02', 'ID1020000000002'], ['03', 'UMI']])],
+            ['52', '8999'], ['53', '360'], ['58', 'ID'], ['59', 'Toko Kedua'], ['60', 'BANDUNG'], ['61', '40111'], ['62', '0703A01']
+        ]) + '6304';
+        return s + crc16(s);
+    })();
     await withServer(app, async (base) => {
-        await call(base, 'POST', '/api/integration/master-qris', { token: 'dash', static_qr: MASTER });
-        const r = await call(base, 'POST', '/api/integration/master-qris', { token: 'other', static_qr: MASTER });
-        assert.strictEqual(r.status, 403);
+        const r1 = await call(base, 'POST', '/api/integration/master-qris', { token: 'dash', static_qr: MASTER });
+        const r2 = await call(base, 'POST', '/api/integration/master-qris', { token: 'other', static_qr: MASTER2 });
+        assert.strictEqual(r1.status, 200);
+        assert.strictEqual(r2.status, 200);
+        assert.strictEqual(r1.body.integration.merchant_id, 'M1');
+        assert.strictEqual(r2.body.integration.merchant_id, 'M2');
+        assert.strictEqual(r1.body.integration.master_info.merchant_name, 'Toko Contoh');
+        assert.strictEqual(r2.body.integration.master_info.merchant_name, 'Toko Kedua');
+
+        const k1 = (await call(base, 'POST', '/api/integration/api-keys/create', { token: 'dash', label: 'k1' })).body.api_key;
+        const k2 = (await call(base, 'POST', '/api/integration/api-keys/create', { token: 'other', label: 'k2' })).body.api_key;
+        const auth1 = { Authorization: `Bearer ${k1}` };
+        const auth2 = { Authorization: `Bearer ${k2}` };
+
+        const q1 = await call(base, 'POST', '/v1/qris', { amount: 10000, reference_id: 'SAME-REF' }, auth1);
+        const q2 = await call(base, 'POST', '/v1/qris', { amount: 25000, reference_id: 'SAME-REF' }, auth2);
+        assert.strictEqual(q1.status, 201);
+        assert.strictEqual(q2.status, 201);
+        assert.notStrictEqual(q1.body.qris_id, q2.body.qris_id);
+
+        // Cross-tenant read must return 404
+        assert.strictEqual((await call(base, 'GET', `/v1/qris/${q1.body.qris_id}`, null, auth2)).status, 404);
+        assert.strictEqual((await call(base, 'GET', `/v1/qris/${q2.body.qris_id}`, null, auth1)).status, 404);
+        assert.strictEqual((await call(base, 'GET', '/v1/qris?reference_id=SAME-REF', null, auth1)).body.base_amount, 10000);
+        assert.strictEqual((await call(base, 'GET', '/v1/qris?reference_id=SAME-REF', null, auth2)).body.base_amount, 25000);
+
+        // Merchant info is scoped to the API key owner
+        assert.strictEqual((await call(base, 'GET', '/v1/merchant', null, auth1)).body.merchant_id, 'M1');
+        assert.strictEqual((await call(base, 'GET', '/v1/merchant', null, auth2)).body.merchant_id, 'M2');
     });
 });
 
@@ -122,7 +157,7 @@ test('v1 API: auth, create with unique code, idempotent reference, status PAID a
         assert.strictEqual(s.body.status, 'PENDING');
 
         state.journals = [{ reference_id: 'TX9', amount: c.body.amount * 100, time: new Date(Date.now() + 1000).toISOString(), metadata: { transaction: { payment_type: 'qris' } } }];
-        await app.locals.integration.checkPending({ force: true });
+        await app.locals.integration.checkPending('M1', { force: true });
         s = await call(base, 'GET', '/v1/qris?reference_id=INV-001', null, auth);
         assert.strictEqual(s.body.status, 'PAID');
         assert.strictEqual(s.body.payment.reference_id, 'TX9');
@@ -138,7 +173,7 @@ test('server refreshes expired GoBiz token automatically', async () => {
         state.refreshCalls = 0;
         const fresh = { ...state };
         app.locals.integration.sdk.refreshToken = async () => { state.refreshCalls++; state.accessValid = 'acc3'; return { access_token: 'acc3', refresh_token: 'ref3' }; };
-        await app.locals.integration.checkPending({ force: true });
+        await app.locals.integration.checkPending('M1', { force: true });
         assert.strictEqual(state.refreshCalls, 1);
         assert.ok(fresh);
     });
@@ -161,7 +196,7 @@ test('webhook is signed and delivered when payment found', async () => {
             assert.ok(secret.startsWith('whsec_'));
             const c = await call(base, 'POST', '/v1/qris', { amount: 25000, reference_id: 'ORD-7' }, { Authorization: `Bearer ${key}` });
             state.journals = [{ reference_id: 'TX1', amount: c.body.amount * 100, time: new Date(Date.now() + 500).toISOString() }];
-            await app.locals.integration.checkPending({ force: true });
+            await app.locals.integration.checkPending('M1', { force: true });
             await app.locals.integration.tick();
             assert.strictEqual(received.length, 1);
             const { headers, body } = received[0];
@@ -185,4 +220,67 @@ test('sessions survive restart (persisted to disk)', async () => {
     await new Promise((r) => setTimeout(r, 300));
     const reloaded = new QrisStore(storage);
     assert.ok(reloaded.get(id));
+});
+
+test('supabase persistence keeps merchant config, API keys, and sessions across cold restarts', async () => {
+    const merchants = new Map();
+    const apiKeys = new Map();
+    const sessions = new Map();
+    const claims = new Map();
+    const mockSupabase = {
+        getMerchant: async (id) => merchants.get(id) || null,
+        listMerchants: async () => [...merchants.values()],
+        upsertMerchant: async (row) => { merchants.set(row.merchant_id, structuredClone(row)); },
+        getApiKeys: async (mid) => [...apiKeys.values()].filter((k) => k.merchant_id === mid),
+        insertApiKey: async (row) => { apiKeys.set(row.id, structuredClone(row)); },
+        deleteApiKey: async (mid, id) => {
+            const k = apiKeys.get(id);
+            if (!k || k.merchant_id !== mid) return 0;
+            apiKeys.delete(id);
+            return 1;
+        },
+        findApiKeyByHash: async (hash) => [...apiKeys.values()].find((k) => k.hash === hash) || null,
+        touchApiKey: async (id, iso) => { if (apiKeys.has(id)) apiKeys.get(id).last_used_at = iso; },
+        getSession: async (id) => sessions.get(id) || null,
+        findSessionByRef: async (mid, ref) => [...sessions.values()].find((s) => s.merchant_id === mid && s.source === 'api' && s.reference_id === ref) || null,
+        listSessions: async ({ merchantId, source, status }) => [...sessions.values()].filter((s) => (!merchantId || s.merchant_id === merchantId) && (!source || s.source === source) && (!status || s.status === status)),
+        upsertSession: async (s) => { sessions.set(s.id, structuredClone(s)); },
+        claim: async (mid, ref, owner) => {
+            const k = `${mid}:${ref}`;
+            if (claims.has(k) && claims.get(k) !== owner) return false;
+            claims.set(k, owner);
+            return true;
+        }
+    };
+
+    const makeInstance = () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gomerch-cold-'));
+        const storage = new Storage(dir);
+        const sdk = {
+            getMe: async () => ({ user: { merchant_id: 'M1', merchant_name: 'Toko Contoh' } }),
+            refreshToken: async () => ({ access_token: 'acc2', refresh_token: 'ref2' }),
+            getJournals: async () => ({ hits: [] })
+        };
+        return createApp({ sdk, storage, supabase: mockSupabase, store: new QrisStore(storage, mockSupabase), accessKey: '' });
+    };
+
+    let apiKey, qrisId;
+    await withServer(makeInstance(), async (base) => {
+        const r = await call(base, 'POST', '/api/integration/master-qris', { token: 'dash', static_qr: MASTER });
+        assert.strictEqual(r.body.integration.storage_mode, 'supabase');
+        apiKey = (await call(base, 'POST', '/api/integration/api-keys/create', { token: 'dash', label: 'supa' })).body.api_key;
+        const c = await call(base, 'POST', '/v1/qris', { amount: 15000, reference_id: 'SUPA-1' }, { Authorization: `Bearer ${apiKey}` });
+        assert.strictEqual(c.status, 201);
+        qrisId = c.body.qris_id;
+    });
+
+    // Fresh server instance with empty local temp storage simulates Vercel cold start
+    await withServer(makeInstance(), async (base) => {
+        const st = await call(base, 'POST', '/api/integration/status', { token: 'dash' });
+        assert.strictEqual(st.body.integration.master_qris, MASTER);
+        assert.strictEqual(st.body.integration.api_keys.length, 1);
+        const q = await call(base, 'GET', `/v1/qris/${qrisId}`, null, { Authorization: `Bearer ${apiKey}` });
+        assert.strictEqual(q.status, 200);
+        assert.strictEqual(q.body.reference_id, 'SUPA-1');
+    });
 });
