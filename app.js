@@ -335,8 +335,8 @@ module.exports.createApp = createApp;
 module.exports.normalizePhone = normalizePhone;
 
 if (require.main === module) {
-    const PORT = Number(process.env.PORT) || 3015;
-    const HOST = process.env.HOST || '127.0.0.1';
+    const PORT = Number(process.env.PORT) || 3000;
+    const HOST = process.env.HOST || '0.0.0.0';
     app.locals.integration?.start();
     app.listen(PORT, HOST, () => {
         console.log(`GoMerch listening on http://${HOST}:${PORT}`);
